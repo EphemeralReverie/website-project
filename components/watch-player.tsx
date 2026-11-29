@@ -3,9 +3,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { loadPlayerJS, type PlayerJSPlayer } from "@/lib/playerjs";
-import { STRIPE_PAYMENT_LINK, type Project } from "@/lib/projects";
+import type { Project } from "@/lib/projects";
 
 const STORAGE_KEY = "unlocked_film_slug";
+
+// The browser remembers every film it has unlocked, as a comma-separated list of
+// slugs (so unlocking one film never makes another one forget). A single slug saved
+// by the earlier version of the site is simply a list of one, so it still works.
+const readUnlocked = (): string[] => {
+  try {
+    return (window.localStorage.getItem(STORAGE_KEY) ?? "")
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+};
 const MIN_CENTS = 100; // $1.00
 
 export default function WatchPlayer({ project }: { project: Project }) {
@@ -30,7 +44,10 @@ export default function WatchPlayer({ project }: { project: Project }) {
     unlockedRef.current = true;
     setUnlocked(true);
     try {
-      window.localStorage.setItem(STORAGE_KEY, project.slug);
+      const list = readUnlocked();
+      if (!list.includes(project.slug)) {
+        window.localStorage.setItem(STORAGE_KEY, [...list, project.slug].join(","));
+      }
     } catch {
       /* storage unavailable (private mode) — still unlocked for this visit */
     }
@@ -38,14 +55,9 @@ export default function WatchPlayer({ project }: { project: Project }) {
 
   // 1) Unlocked via ?unlocked=true (Stripe return URL) or a previous unlock.
   useEffect(() => {
-    let stored: string | null = null;
-    try {
-      stored = window.localStorage.getItem(STORAGE_KEY);
-    } catch {
-      /* ignore */
-    }
+    const list = readUnlocked();
     const fromQuery = new URLSearchParams(window.location.search).get("unlocked") === "true";
-    if (fromQuery || stored === project.slug || stored === "true") markUnlocked();
+    if (fromQuery || list.includes(project.slug) || list.includes("true")) markUnlocked();
   }, [project.slug, markUnlocked]);
 
   // 2) Attach Player.js to the (server-rendered) iframe and watch for "play".
@@ -143,7 +155,7 @@ export default function WatchPlayer({ project }: { project: Project }) {
       return;
     }
     // $1.00 or more → Stripe, amount prefilled in cents
-    window.location.href = `${STRIPE_PAYMENT_LINK}?prefilled_amount=${cents}`;
+    window.location.href = `${project.stripeLink}?prefilled_amount=${cents}`;
   };
 
   const src = `https://player.mediadelivery.net/embed/${project.libraryId}/${project.videoId}?autoplay=false&loop=false&muted=false&preload=false&responsive=false`;
